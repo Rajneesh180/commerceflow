@@ -42,6 +42,10 @@ jobs:
           java -cp 'target/classes:target/dependency/*' commerceflow.Main verify | tee data/bulk-verify.json
           python scripts/reconcile.py data/events.manifest.json data/bulk-verify.json
           python -c 'import json; a=json.load(open("data/bulk-first.json")); b=json.load(open("data/bulk-repeat.json")); m=json.load(open("data/events.manifest.json")); assert a["acknowledged_new_lines"]==m["accepted"] and b["acknowledged_new_lines"]==0 and 0<=a["batch_p50_ms"]<=a["batch_p95_ms"]<=a["batch_p99_ms"]'
+      - name: Verify OpenTelemetry span on real replay
+        run: |
+          mvn -q dependency:copy-dependencies -DincludeScope=test -DoutputDirectory=target/test-dependency
+          java -cp 'target/classes:target/test-classes:target/test-dependency/*' commerceflow.TelemetryTest data/events.tsv
       - name: Verify conflicting batch rollback in both engines
         run: java -cp 'target/classes:target/test-classes:target/dependency/*' commerceflow.RollbackTest data/events.tsv
       - name: Start Kafka
@@ -93,6 +97,11 @@ jobs:
           curl -fsS http://127.0.0.1:8080/api/snapshot | tee data/console-snapshot.json
           python -c 'import json; d=json.load(open("data/console-snapshot.json")); assert d["ledger_lines"]==d["consumer_receipts"]==d["outbox_events"]==10000 and d["pending_outbox"]==d["ledger_mismatched_days"]==d["projection_mismatched_days"]==0 and d["daily"]'
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8080/api/snapshot)" = 405
+          curl -fsS http://127.0.0.1:8080/metrics | tee data/prometheus.txt
+          grep -Fx 'commerceflow_database_up 1' data/prometheus.txt
+          grep -Fx 'commerceflow_ledger_lines 10000' data/prometheus.txt
+          grep -Fx 'commerceflow_outbox_pending 0' data/prometheus.txt
+          grep -Fx 'commerceflow_consumer_receipts 10000' data/prometheus.txt
       - name: Collect container diagnostics on failure
         if: failure()
         run: docker compose --profile broker logs --no-color
@@ -100,6 +109,8 @@ jobs:
         if: always()
         with:
           name: replay-evidence
-          path: data/*.json
+          path: |
+            data/*.json
+            data/prometheus.txt
       - if: always()
         run: docker compose --profile broker down -v

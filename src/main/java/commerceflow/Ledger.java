@@ -2,8 +2,12 @@ package commerceflow;
 
 import java.sql.*;
 import java.util.*;
+import java.util.concurrent.atomic.LongAdder;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.trace.StatusCode;
 
 final class Ledger {
+    static final LongAdder retries = new LongAdder();
     private static final String APPLY = """
         WITH inserted AS (
           INSERT INTO retail_event(event_id,payload_hash,invoice,sku,occurred_at,quantity,unit_price,is_cancellation)
@@ -105,13 +109,28 @@ final class Ledger {
         }
     }
     static long applyWithRetry(List<Event> events, boolean bulk) throws Exception {
-        for (int attempt=0;;attempt++) {
-            try (Connection connection=connect()) { return bulk ? applyBulk(connection,events) : apply(connection,events); }
-            catch (SQLException e) {
-                String state=e.getSQLState();
-                if (attempt>=4 || state==null || !(state.startsWith("40") || state.startsWith("08"))) throw e;
-                Thread.sleep((50L << attempt) + java.util.concurrent.ThreadLocalRandom.current().nextLong(50));
+        var span=GlobalOpenTelemetry.getTracer("commerceflow").spanBuilder("ledger.apply_batch")
+            .setAttribute("commerceflow.mode",bulk?"bulk":"row")
+            .setAttribute("commerceflow.batch.size",(long)events.size()).startSpan();
+        try(var scope=span.makeCurrent()) {
+            for(int attempt=0;;attempt++) {
+                try(Connection connection=connect()) {
+                    long added=bulk?applyBulk(connection,events):apply(connection,events);
+                    span.setAttribute("commerceflow.new_rows",added);
+                    span.setAttribute("commerceflow.retries",(long)attempt);
+                    return added;
+                } catch(SQLException e) {
+                    String state=e.getSQLState();
+                    if(attempt>=4 || state==null || !(state.startsWith("40") || state.startsWith("08"))) throw e;
+                    retries.increment();
+                    span.addEvent("database.retry");
+                    Thread.sleep((50L << attempt)+java.util.concurrent.ThreadLocalRandom.current().nextLong(50));
+                }
             }
-        }
+        } catch(Exception e) {
+            span.setStatus(StatusCode.ERROR);
+            span.setAttribute("error.type",e.getClass().getSimpleName());
+            throw e;
+        } finally {span.end();}
     }
 }

@@ -47,7 +47,7 @@ public final class Main {
         }
         double seconds=(System.nanoTime()-started)/1e9;
         Collections.sort(latencies);
-        System.out.printf(Locale.ROOT,"{\"input_lines\":%d,\"acknowledged_new_lines\":%d,\"seconds\":%.3f,\"lines_per_second\":%.3f,\"mode\":\"%s\",\"workers\":%d,\"batches\":%d,\"batch_p50_ms\":%.3f,\"batch_p95_ms\":%.3f,\"batch_p99_ms\":%.3f}%n",seen,committed,seconds,seen/seconds,mode,workers,latencies.size(),percentile(latencies,.5)/1e6,percentile(latencies,.95)/1e6,percentile(latencies,.99)/1e6);
+        System.out.printf(Locale.ROOT,"{\"retry_attempts\":%d,\"input_lines\":%d,\"acknowledged_new_lines\":%d,\"seconds\":%.3f,\"lines_per_second\":%.3f,\"mode\":\"%s\",\"workers\":%d,\"batches\":%d,\"batch_p50_ms\":%.3f,\"batch_p95_ms\":%.3f,\"batch_p99_ms\":%.3f}%n",Ledger.retries.sum(),seen,committed,seconds,seen/seconds,mode,workers,latencies.size(),percentile(latencies,.5)/1e6,percentile(latencies,.95)/1e6,percentile(latencies,.99)/1e6);
     }
     static void verify() throws SQLException {
         String query="""

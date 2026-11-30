@@ -37,6 +37,39 @@ public final class Console {
               FROM daily_ledger ORDER BY day DESC LIMIT 60) d),'[]'::jsonb))
         """;
 
+    private static final String METRICS="""
+        SELECT COALESCE((SELECT sum(line_count) FROM daily_ledger),0),
+               (SELECT count(*) FROM outbox WHERE delivered_at IS NULL),
+               (SELECT count(*) FROM consumer_receipt),
+               COALESCE((SELECT EXTRACT(EPOCH FROM (clock_timestamp()-min(created_at)))
+                         FROM outbox WHERE delivered_at IS NULL),0)
+        """;
+    static void metrics(HttpExchange e) throws IOException {
+        String body;
+        try(Connection c=Ledger.connect()){
+            c.setReadOnly(true);
+            try(Statement s=c.createStatement()){
+                s.setQueryTimeout(10);
+                try(ResultSet r=s.executeQuery(METRICS)){
+                    r.next();
+                    body="# HELP commerceflow_database_up Database query succeeded.\n"
+                        +"# TYPE commerceflow_database_up gauge\ncommerceflow_database_up 1\n"
+                        +"# HELP commerceflow_ledger_lines Current committed transaction line count.\n"
+                        +"# TYPE commerceflow_ledger_lines gauge\ncommerceflow_ledger_lines "+r.getString(1)+"\n"
+                        +"# HELP commerceflow_outbox_pending Current unpublished outbox records.\n"
+                        +"# TYPE commerceflow_outbox_pending gauge\ncommerceflow_outbox_pending "+r.getString(2)+"\n"
+                        +"# HELP commerceflow_consumer_receipts Current unique downstream receipts.\n"
+                        +"# TYPE commerceflow_consumer_receipts gauge\ncommerceflow_consumer_receipts "+r.getString(3)+"\n"
+                        +"# HELP commerceflow_outbox_oldest_pending_seconds Age of oldest unpublished outbox record.\n"
+                        +"# TYPE commerceflow_outbox_oldest_pending_seconds gauge\ncommerceflow_outbox_oldest_pending_seconds "+r.getBigDecimal(4).toPlainString()+"\n";
+                }
+            }
+        } catch(SQLException ex) {
+            text(e,200,"text/plain; version=0.0.4; charset=utf-8",
+                "# TYPE commerceflow_database_up gauge\ncommerceflow_database_up 0\n");return;
+        }
+        text(e,200,"text/plain; version=0.0.4; charset=utf-8",body);
+    }
     static void send(HttpExchange e,int status,String type,byte[] bytes) throws IOException {
         e.getResponseHeaders().set("Content-Type",type);
         e.getResponseHeaders().set("Cache-Control","no-store");
@@ -55,6 +88,7 @@ public final class Console {
                 text(e,405,"application/json","{\"error\":\"method not allowed\"}");return;
             }
             String path=e.getRequestURI().getPath();
+            if(path.equals("/metrics")) {metrics(e);return;}
             if(path.equals("/api/snapshot")) {
                 String snapshot;
                 try(Connection c=Ledger.connect()) {
