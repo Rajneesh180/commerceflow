@@ -1,0 +1,101 @@
+{
+  "source": {
+    "name": "UCI Online Retail II",
+    "url": "https://archive.ics.uci.edu/dataset/502/online+retail+ii",
+    "sha256": "bcbe73b35f5b7babf197fb0cb983a11f5d9ff929078d4aa53d171b1f2df2e980",
+    "records": 1067371,
+    "rejected": 0,
+    "net_value_gbp": "19287250.568",
+    "net_units": 10608492,
+    "cancellation_lines": 19494
+  },
+  "benchmark": {
+    "run": "https://github.com/Rajneesh180/commerceflow/actions/runs/46400714113",
+    "commit": "fe8808803fa16be23b4cf933f834f063f540d8af",
+    "workers": 4,
+    "batches": 8339,
+    "trials": [
+      {
+        "mode": "row",
+        "seconds": 171.339,
+        "throughput": 6229.57,
+        "p99": 297.366
+      },
+      {
+        "mode": "bulk",
+        "seconds": 54.052,
+        "throughput": 19747.01,
+        "p99": 91.094
+      },
+      {
+        "mode": "bulk",
+        "seconds": 52.324,
+        "throughput": 20399.422,
+        "p99": 80.998
+      },
+      {
+        "mode": "row",
+        "seconds": 166.548,
+        "throughput": 6408.775,
+        "p99": 281.567
+      }
+    ],
+    "duplicate": {
+      "seconds": 38.665,
+      "throughput": 27605.634,
+      "new_rows": 0
+    },
+    "mismatches": 0
+  },
+  "recovery": {
+    "run": "https://github.com/Rajneesh180/commerceflow/actions/runs/46402248175",
+    "commit": "d18506f0b00b9b0d2331c51ff243f6a058297530",
+    "records": 10000,
+    "pending_during_outage": 10000,
+    "pending_final": 0,
+    "receipts": 10000,
+    "duplicate_deliveries": 173,
+    "mismatched_payloads": 0,
+    "mismatched_days": 0,
+    "checks": [
+      "Broker outage backlog retained",
+      "Publisher crash recovered",
+      "Consumer crash recovered",
+      "PostgreSQL restart reconciled",
+      "Row and bulk conflict rollback",
+      "OpenTelemetry span verified",
+      "Prometheus metrics verified",
+      "Dashboard API verified"
+    ]
+  },
+  "daily": [
+    {
+      "day": "2009-12-01",
+      "net_units": 24022,
+      "line_count": 3223,
+      "net_value_gbp": "53173.03",
+      "cancellation_lines": 110
+    },
+    {
+      "day": "2009-12-02",
+      "net_units": 29942,
+      "line_count": 3277,
+      "net_value_gbp": "62763.59",
+      "cancellation_lines": 20
+    },
+    {
+      "day": "2009-12-03",
+      "net_units": 44896,
+      "line_count": 3002,
+      "net_value_gbp": "68093.05",
+      "cancellation_lines": 44
+    },
+    {
+      "day": "2009-12-04",
+      "net_units": 3795,
+      "line_count": 498,
+      "net_value_gbp": "9115.41",
+      "cancellation_lines": 1
+    }
+  ]
+}

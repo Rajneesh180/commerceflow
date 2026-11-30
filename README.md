@@ -77,10 +77,26 @@ Open http://127.0.0.1:8080. The snapshot is queried from PostgreSQL, including i
 
 ## Infrastructure failure experiments
 
-CI stops Kafka before publication, verifies that publication does not report success while the broker is unavailable, and checks that all 10,000 outbox records remain pending. It restarts Kafka and runs the existing publisher/consumer crash recovery experiment. A PostgreSQL container restart is followed by source and broker reconciliation to verify persistence. The rollback test uses two deliberately altered fault inputs derived from a real event to exercise conflicts in both ingestion modes; it verifies that none of those inputs persists and that aggregates and outbox counts remain unchanged. These are controlled failure experiments, not production incident measurements. Results for the new tests are pending CI.
+CI stops Kafka before publication, verifies that publication does not report success while the broker is unavailable, and checks that all 10,000 outbox records remain pending. It restarts Kafka and runs the existing publisher/consumer crash recovery experiment. A PostgreSQL container restart is followed by source and broker reconciliation to verify persistence. The rollback test uses two deliberately altered fault inputs derived from a real event to exercise conflicts in both ingestion modes; it verifies that none of those inputs persists and that aggregates and outbox counts remain unchanged. These are controlled failure experiments, not production incident measurements. The [resilience run](https://github.com/Rajneesh180/commerceflow/actions/runs/46401626945) passed, including both rollback modes, 10,000 pending events retained during broker outage, and reconciliation after PostgreSQL restart.
 
 ## Observability
 
 The local console exposes Prometheus text format at http://127.0.0.1:8080/metrics. Metrics are current database gauges (not monotonic counters): committed lines, pending outbox count, unique consumer receipts, oldest pending age, and database query health. A database error returns only `commerceflow_database_up 0`, rather than misleading zero business counts. Scrape at a modest interval because exact receipt counts scan the table. The replay JSON also includes retry attempts and batch percentiles.
 
-The replay engine creates OpenTelemetry spans for each batch, with mode, batch size, newly acknowledged rows, retries, and errors. No customer identifiers, invoice data or credentials are exported in these attributes. The default OpenTelemetry API is no-op unless an SDK or Java agent is configured. CI verifies the span via an in-memory SDK exporter on a real duplicate event. A persistent Prometheus server or OTLP collector is not provisioned; local operators can configure a scraper for the loopback endpoint and an OpenTelemetry Java agent with their own collector. Instrumentation verification is pending the new CI run.
+The replay engine creates OpenTelemetry spans for each batch, with mode, batch size, newly acknowledged rows, retries, and errors. No customer identifiers, invoice data or credentials are exported in these attributes. The default OpenTelemetry API is no-op unless an SDK or Java agent is configured. CI verifies the span via an in-memory SDK exporter on a real duplicate event. A persistent Prometheus server or OTLP collector is not provisioned; local operators can configure a scraper for the loopback endpoint and an OpenTelemetry Java agent with their own collector. The [observability run](https://github.com/Rajneesh180/commerceflow/actions/runs/46402248175) passed the OpenTelemetry span and Prometheus metric assertions.
+
+## Full-source optimization results (verified)
+
+[CI run 46400714113](https://github.com/Rajneesh180/commerceflow/actions/runs/46400714113) — 1,067,371 real lines per trial, four workers, row/bulk/bulk/row order, fresh tables for each trial.
+
+| Metric | Row median (2 trials) | Bulk median (2 trials) |
+|---|---:|---:|
+| Lines/s | 6,319.173 | 20,073.216 |
+| Replay seconds | 168.944 | 53.188 |
+| p99 batch completion (ms) | 289.467 | 86.046 |
+
+3.18x median throughput and 70.3% lower median p99 batch completion. All trials reconciled. Full duplicate replay: 27,605.634 lines/s, zero new rows. These are finite local CI database experiments, not service request latency or live production transactions.
+
+## Public evidence demo
+
+The `demo/` directory is a static, read-only presentation of selected archived CI measurements with run and commit provenance. It includes interactive metric comparisons and date filtering for the verified 10,000-line sample. It never connects to a database or claims live traffic. Run `python -m http.server 8000 --directory demo` locally. It is separate from the Java local operations console.
