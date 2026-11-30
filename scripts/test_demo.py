@@ -8,7 +8,7 @@ with sync_playwright() as p:
     page = browser.new_page(viewport={"width": 1280, "height": 800})
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(url)
+    page.goto(url.rstrip("/") + "/evidence.html")
     expect(page.locator("#status")).to_contain_text("Evidence loaded")
     expect(page.locator("#cards")).to_contain_text("1,067,371")
     expect(page.locator("#cards")).to_contain_text("20,073")

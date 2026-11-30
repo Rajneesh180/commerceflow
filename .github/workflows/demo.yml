@@ -17,11 +17,16 @@ jobs:
           python-version: '3.12'
       - run: pip install playwright==1.51.0
       - run: playwright install --with-deps chromium
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix demo/web && npm run build --prefix demo/web
       - name: Browser tests
         run: |
           python -m http.server 8000 --bind 127.0.0.1 --directory demo > /tmp/commerceflow-demo.log 2>&1 &
           curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/evidence.json > /dev/null
           python scripts/test_demo.py
+          python scripts/test_control.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

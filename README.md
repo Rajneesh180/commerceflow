@@ -97,8 +97,10 @@ The replay engine creates OpenTelemetry spans for each batch, with mode, batch s
 
 3.18x median throughput and 70.3% lower median p99 batch completion. All trials reconciled. Full duplicate replay: 27,605.634 lines/s, zero new rows. These are finite local CI database experiments, not service request latency or live production transactions.
 
-## Public evidence demo
+## Public replay control center
 
-[Open the hosted evidence dashboard](https://commerceflow-nine.vercel.app/) (Vercel Hobby, archived CI results; not a live backend).
+[Open CommerceFlow](https://commerceflow-nine.vercel.app/) or inspect the [archived Java CI evidence](https://commerceflow-nine.vercel.app/evidence.html). The historical sample contains the first 1,000 accepted UCI workbook lines. The browser verifies its SHA-256 before opening a session. Regenerate it with the importer (`--limit 1000`) and `python scripts/export_demo.py`.
 
-The `demo/` directory is a static, read-only presentation of selected archived CI measurements with run and commit provenance. It includes interactive metric comparisons and date filtering for the verified 10,000-line sample. It never connects to a database or claims live traffic. Run `python -m http.server 8000 --directory demo` locally. It is separate from the Java local operations console.
+The browser runtime uses dedicated Web Workers and IndexedDB. Original mode commits individual rows, optimized mode commits a batch in one transaction. All rates and batch timings in this workspace measure local browser work. Arming a failure rolls back a transaction, repeats a delivery, or drops an acknowledgement and retries the committed write. Event identity and payload checks prevent duplicate financial effects. Financial reconciliation uses scaled integers. Reloading restores committed rows, while timing samples and retry counts cover the current page lifetime. A new tab receives an isolated workspace. The public browser ledger does not publish to Kafka. The archived evidence viewer contains the independently measured Java/PostgreSQL/Kafka experiments.
+
+For local frontend development, run `npm ci --prefix demo/web && npm run build --prefix demo/web`, then `python -m http.server 8000 --directory demo`.

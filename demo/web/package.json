@@ -1,0 +1,20 @@
+{
+  "name": "commerceflow-console",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/control.tsx src/worker.ts --bundle --minify --format=esm --target=es2022 --outdir=../assets"
+  },
+  "type": "commonjs",
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "uplot": "^1.6.32"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  },
+  "private": "true"
+}
