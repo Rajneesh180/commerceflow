@@ -74,3 +74,7 @@ java -cp 'target/classes:target/dependency/*' commerceflow.Console
 ```
 
 Open http://127.0.0.1:8080. The snapshot is queried from PostgreSQL, including independent ledger/day reconciliation, outbox progress, downstream receipt counts, and the latest 60 source transaction dates. The console binds to localhost and exposes no mutation or crash controls. The frontend uses native JavaScript, not React. API smoke testing is configured in CI; browser rendering has not yet been independently verified. The snapshot scans the ledger and is intended for on-demand diagnostics rather than high-frequency monitoring.
+
+## Infrastructure failure experiments
+
+CI stops Kafka before publication, verifies that publication does not report success while the broker is unavailable, and checks that all 10,000 outbox records remain pending. It restarts Kafka and runs the existing publisher/consumer crash recovery experiment. A PostgreSQL container restart is followed by source and broker reconciliation to verify persistence. The rollback test uses two deliberately altered fault inputs derived from a real event to exercise conflicts in both ingestion modes; it verifies that none of those inputs persists and that aggregates and outbox counts remain unchanged. These are controlled failure experiments, not production incident measurements. Results for the new tests are pending CI.

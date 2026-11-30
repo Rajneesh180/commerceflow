@@ -42,8 +42,23 @@ jobs:
           java -cp 'target/classes:target/dependency/*' commerceflow.Main verify | tee data/bulk-verify.json
           python scripts/reconcile.py data/events.manifest.json data/bulk-verify.json
           python -c 'import json; a=json.load(open("data/bulk-first.json")); b=json.load(open("data/bulk-repeat.json")); m=json.load(open("data/events.manifest.json")); assert a["acknowledged_new_lines"]==m["accepted"] and b["acknowledged_new_lines"]==0 and 0<=a["batch_p50_ms"]<=a["batch_p95_ms"]<=a["batch_p99_ms"]'
+      - name: Verify conflicting batch rollback in both engines
+        run: java -cp 'target/classes:target/test-classes:target/dependency/*' commerceflow.RollbackTest data/events.tsv
       - name: Start Kafka
         run: docker compose --profile broker up -d --wait
+      - name: Verify durable backlog during broker outage
+        run: |
+          set -euo pipefail
+          docker compose --profile broker stop kafka
+          set +e
+          timeout 90 java -cp 'target/classes:target/dependency/*' commerceflow.Broker publish > data/broker-outage.log 2>&1
+          code=$?
+          set -e
+          test "$code" != 0
+          pending=$(docker compose exec -T db psql -U commerceflow -d commerceflow -Atc 'SELECT count(*) FROM outbox WHERE delivered_at IS NULL')
+          test "$pending" = 10000
+          printf '{"pending_during_outage":%s,"publisher_exit_code":%s}\n' "$pending" "$code" | tee data/broker-outage.json
+          docker compose --profile broker up -d --wait
       - name: Verify real-data publisher and consumer crash recovery
         run: |
           set -euo pipefail
@@ -62,6 +77,13 @@ jobs:
           java -cp "$cp" commerceflow.Broker consume | tee data/consumer.json
           java -cp "$cp" commerceflow.Broker verify | tee data/broker-verify.json
           python -c 'import json; assert json.load(open("data/consumer.json"))["duplicate_deliveries"]>0'
+      - name: Restart PostgreSQL and reconcile persisted state
+        run: |
+          docker compose restart db
+          docker compose --profile broker up -d --wait
+          java -cp 'target/classes:target/dependency/*' commerceflow.Main verify | tee data/restart-ledger.json
+          python scripts/reconcile.py data/events.manifest.json data/restart-ledger.json
+          java -cp 'target/classes:target/dependency/*' commerceflow.Broker verify | tee data/restart-broker.json
       - name: Verify read-only console
         run: |
           java -cp 'target/classes:target/dependency/*' commerceflow.Console > data/console.log 2>&1 &
