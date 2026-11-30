@@ -12,3 +12,10 @@ CREATE TABLE IF NOT EXISTS outbox (
  event_id text PRIMARY KEY REFERENCES retail_event(event_id),
  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+
+ALTER TABLE outbox ADD COLUMN IF NOT EXISTS delivered_at timestamptz;
+CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(event_id) WHERE delivered_at IS NULL;
+CREATE TABLE IF NOT EXISTS consumer_receipt (
+ event_id text PRIMARY KEY, payload jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS consumer_daily (LIKE daily_ledger INCLUDING ALL);

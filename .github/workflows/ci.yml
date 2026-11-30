@@ -33,10 +33,30 @@ jobs:
           java -cp 'target/classes:target/dependency/*' commerceflow.Main verify | tee data/verification.json
           python scripts/reconcile.py data/events.manifest.json data/verification.json
           python -c 'import json; a=json.load(open("data/replay-repeat.json")); assert a["acknowledged_new_lines"]==0'
+      - name: Start Kafka
+        run: docker compose --profile broker up -d --wait
+      - name: Verify real-data publisher and consumer crash recovery
+        run: |
+          set -euo pipefail
+          cp='target/classes:target/dependency/*'
+          set +e
+          java -cp "$cp" commerceflow.Broker publish --crash-after-commit
+          code=$?
+          set -e
+          test "$code" = 75
+          java -cp "$cp" commerceflow.Broker publish | tee data/publisher.json
+          set +e
+          java -cp "$cp" commerceflow.Broker consume --crash-after-commit
+          code=$?
+          set -e
+          test "$code" = 76
+          java -cp "$cp" commerceflow.Broker consume | tee data/consumer.json
+          java -cp "$cp" commerceflow.Broker verify | tee data/broker-verify.json
+          python -c 'import json; assert json.load(open("data/consumer.json"))["duplicate_deliveries"]>0'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: replay-evidence
           path: data/*.json
       - if: always()
-        run: docker compose down -v
+        run: docker compose --profile broker down -v

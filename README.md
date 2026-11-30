@@ -10,7 +10,7 @@ Java 21 and PostgreSQL transaction processing lab using actual retail records. W
 
 Source workbook → bounded concurrent Java replay → PostgreSQL immutable event ledger + daily aggregates + transactional outbox, committed atomically.
 
-Unique event IDs prevent duplicate business effects. A different payload under an existing ID fails the batch. PostgreSQL row locking serializes competing aggregate changes. Bounded batches and retries protect against transient connection failures and deadlocks. The durable outbox is not yet connected to a message broker.
+Unique event IDs prevent duplicate business effects. A different payload under an existing ID fails the batch. PostgreSQL row locking serializes competing aggregate changes. Bounded batches and retries protect against transient connection failures and deadlocks. The outbox publisher claims rows with PostgreSQL SKIP LOCKED, waits for Kafka acknowledgement and then marks delivery. A consumer commits an idempotent receipt and separate daily projection before committing Kafka offsets. Delivery is at least once; duplicate business effects are prevented by the receipt primary key. The broker is optional in Compose and uses one node, not a high-availability cluster.
 
 ## Reproduce
 
@@ -32,4 +32,17 @@ Omit the limit for full replay. Use a fresh disposable database for each benchma
 
 ## Verification and next milestones
 
-[CI](https://github.com/Rajneesh180/commerceflow/actions) is configured to fetch and replay 10,000 actual records twice and publish measured evidence. Results are pending. Next: full data workload and baseline comparison, broker delivery and consumer deduplication, crash recovery, and a read-only operations console. Inventory reservation requires actual stock data and is not implemented. No live deployment yet.
+[CI](https://github.com/Rajneesh180/commerceflow/actions) is configured to fetch and replay 10,000 actual records twice and publish measured evidence. The [10,000-record run](https://github.com/Rajneesh180/commerceflow/actions/runs/46395564137) passed: 1,962.396 lines/s, 0 new entries on repeat, 0 mismatched days, GBP 193,145.08 net line value. The full benchmark is a separate workflow. Kafka crash tests are implemented but their latest CI results are pending. Next: measured recovery and performance, and a read-only operations console. Inventory reservation requires actual stock data and is not implemented. No live deployment yet.
+
+## Kafka recovery experiment
+
+Run against a fresh local database after replaying the real dataset:
+
+```sh
+docker compose --profile broker up -d --wait
+java -cp 'target/classes:target/dependency/*' commerceflow.Broker publish
+java -cp 'target/classes:target/dependency/*' commerceflow.Broker consume
+java -cp 'target/classes:target/dependency/*' commerceflow.Broker verify
+```
+
+CI injects actual process exits after broker acknowledgement but before outbox acknowledgement, and after the consumer database commit but before offset commit. The next process invocation resends or reconsumes the affected records. The verification checks every payload and daily aggregate, not just message counts. These are controlled process crashes, not simulated retail transactions. The commands drain a finite replay, rather than run a continuous service. Use disposable volumes for experiments; schema additions must be applied explicitly to an existing database. Local plaintext Kafka is not intended for public exposure.
