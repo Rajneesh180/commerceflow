@@ -99,4 +99,6 @@ The replay engine creates OpenTelemetry spans for each batch, with mode, batch s
 
 ## Public evidence demo
 
+[Open the hosted evidence dashboard](https://commerceflow-nine.vercel.app/) (Vercel Hobby, archived CI results; not a live backend).
+
 The `demo/` directory is a static, read-only presentation of selected archived CI measurements with run and commit provenance. It includes interactive metric comparisons and date filtering for the verified 10,000-line sample. It never connects to a database or claims live traffic. Run `python -m http.server 8000 --directory demo` locally. It is separate from the Java local operations console.
