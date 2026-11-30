@@ -33,6 +33,15 @@ jobs:
           java -cp 'target/classes:target/dependency/*' commerceflow.Main verify | tee data/verification.json
           python scripts/reconcile.py data/events.manifest.json data/verification.json
           python -c 'import json; a=json.load(open("data/replay-repeat.json")); assert a["acknowledged_new_lines"]==0'
+      - name: Benchmark set-based batch writes against the row baseline
+        run: |
+          set -euo pipefail
+          docker compose exec -T db psql -v ON_ERROR_STOP=1 -U commerceflow -d commerceflow -c 'TRUNCATE outbox, retail_event, daily_ledger'
+          java -cp 'target/classes:target/dependency/*' commerceflow.Main replay data/events.tsv 4 bulk | tee data/bulk-first.json
+          java -cp 'target/classes:target/dependency/*' commerceflow.Main replay data/events.tsv 4 bulk | tee data/bulk-repeat.json
+          java -cp 'target/classes:target/dependency/*' commerceflow.Main verify | tee data/bulk-verify.json
+          python scripts/reconcile.py data/events.manifest.json data/bulk-verify.json
+          python -c 'import json; a=json.load(open("data/bulk-first.json")); b=json.load(open("data/bulk-repeat.json")); m=json.load(open("data/events.manifest.json")); assert a["acknowledged_new_lines"]==m["accepted"] and b["acknowledged_new_lines"]==0 and 0<=a["batch_p50_ms"]<=a["batch_p95_ms"]<=a["batch_p99_ms"]'
       - name: Start Kafka
         run: docker compose --profile broker up -d --wait
       - name: Verify real-data publisher and consumer crash recovery

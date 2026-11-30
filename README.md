@@ -46,3 +46,9 @@ java -cp 'target/classes:target/dependency/*' commerceflow.Broker verify
 ```
 
 CI injects actual process exits after broker acknowledgement but before outbox acknowledgement, and after the consumer database commit but before offset commit. The next process invocation resends or reconsumes the affected records. The verification checks every payload and daily aggregate, not just message counts. These are controlled process crashes, not simulated retail transactions. The commands drain a finite replay, rather than run a continuous service. Use disposable volumes for experiments; schema additions must be applied explicitly to an existing database. Local plaintext Kafka is not intended for public exposure.
+
+## Set-based replay optimization
+
+The default `row` mode preserves the original baseline. Add `bulk` after the worker count to use set-based SQL: insert the whole batch, aggregate only new rows by day, and write outbox entries in one statement. A second statement validates all event identities and payload hashes before committing. A conflicting ID rolls back the complete transaction. This reduces round trips and repeated daily-row updates without weakening deduplication.
+
+CI compares both modes on the same 10,000 source lines and resets tables between initial runs. The timings include queueing, connection setup, retries and database commits for each batch (up to 128 lines). Reported p50/p95/p99 are batch completion times using nearest-rank percentiles, not HTTP request latency. Initial CI timings are exploratory single trials; the optimization requires successful reconciliation and repeated full-workload trials before claiming a speedup.

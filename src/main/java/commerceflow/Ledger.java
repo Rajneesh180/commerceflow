@@ -1,7 +1,7 @@
 package commerceflow;
 
 import java.sql.*;
-import java.util.List;
+import java.util.*;
 
 final class Ledger {
     private static final String APPLY = """
@@ -45,9 +45,68 @@ final class Ledger {
             throw ex;
         }
     }
-    static long applyWithRetry(List<Event> events) throws Exception {
+    static long applyBulk(Connection connection, List<Event> events) throws SQLException {
+        if(events.isEmpty()) return 0;
+        Map<String,Event> unique = new TreeMap<>();
+        for(Event event:events) {
+            Event previous=unique.putIfAbsent(event.id(),event);
+            if(previous!=null && !previous.hash().equals(event.hash()))
+                throw new SQLException("Conflicting payload within batch","23505");
+        }
+        String placeholders=String.join(",",Collections.nCopies(unique.size(),"(?, ?, ?, ?, ?::timestamp, ?::bigint, ?::numeric, ?::boolean)"));
+        String sql="""
+            WITH incoming(event_id,payload_hash,invoice,sku,occurred_at,quantity,unit_price,is_cancellation) AS (VALUES %s),
+            inserted AS (
+                INSERT INTO retail_event(event_id,payload_hash,invoice,sku,occurred_at,quantity,unit_price,is_cancellation)
+                SELECT * FROM incoming ORDER BY event_id
+                ON CONFLICT(event_id) DO NOTHING RETURNING *
+            ), aggregate AS (
+                INSERT INTO daily_ledger(day,line_count,net_units,net_value,cancellation_lines)
+                SELECT occurred_at::date,count(*),sum(quantity),sum(quantity*unit_price),
+                    count(*) FILTER (WHERE is_cancellation)
+                FROM inserted GROUP BY occurred_at::date ORDER BY occurred_at::date
+                ON CONFLICT(day) DO UPDATE SET line_count=daily_ledger.line_count+EXCLUDED.line_count,
+                    net_units=daily_ledger.net_units+EXCLUDED.net_units,
+                    net_value=daily_ledger.net_value+EXCLUDED.net_value,
+                    cancellation_lines=daily_ledger.cancellation_lines+EXCLUDED.cancellation_lines
+                RETURNING day
+            ) INSERT INTO outbox(event_id) SELECT event_id FROM inserted
+            """.formatted(placeholders);
+        connection.setAutoCommit(false);
+        try(PreparedStatement insert=connection.prepareStatement(sql);
+            PreparedStatement check=connection.prepareStatement("SELECT event_id,payload_hash FROM retail_event WHERE event_id=ANY(?)")) {
+            int i=1;
+            for(Event e:unique.values()) {
+                insert.setString(i++,e.id());insert.setString(i++,e.hash());insert.setString(i++,e.invoice());
+                insert.setString(i++,e.sku());insert.setObject(i++,e.time());insert.setLong(i++,e.quantity());
+                insert.setBigDecimal(i++,e.price());insert.setBoolean(i++,e.cancellation());
+            }
+            long added=insert.executeUpdate();
+            // A new READ COMMITTED statement sees rows committed by competing insertions.
+            // Any conflicting existing payload rolls back the whole batch, including aggregates.
+            Array ids=connection.createArrayOf("text",unique.keySet().toArray(String[]::new));
+            try {
+                check.setArray(1,ids);
+                int matched=0;
+                try(ResultSet r=check.executeQuery()) {
+                    while(r.next()) {
+                        Event expected=unique.get(r.getString(1));
+                        if(expected==null || !expected.hash().equals(r.getString(2)))
+                            throw new SQLException("Conflicting payload for event ID","23505");
+                        matched++;
+                    }
+                }
+                if(matched!=unique.size()) throw new SQLException("Missing batch event");
+            } finally {ids.free();}
+            connection.commit();return added;
+        } catch(SQLException | RuntimeException ex) {
+            try {connection.rollback();} catch(SQLException rollback) {ex.addSuppressed(rollback);}
+            throw ex;
+        }
+    }
+    static long applyWithRetry(List<Event> events, boolean bulk) throws Exception {
         for (int attempt=0;;attempt++) {
-            try (Connection connection=connect()) { return apply(connection,events); }
+            try (Connection connection=connect()) { return bulk ? applyBulk(connection,events) : apply(connection,events); }
             catch (SQLException e) {
                 String state=e.getSQLState();
                 if (attempt>=4 || state==null || !(state.startsWith("40") || state.startsWith("08"))) throw e;

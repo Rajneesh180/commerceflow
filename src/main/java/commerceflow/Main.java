@@ -6,14 +6,22 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class Main {
+    record BatchResult(long added,long elapsedNanos) {}
+    static long percentile(List<Long> sorted,double p) {
+        return sorted.isEmpty()?0:sorted.get(Math.max(0,(int)Math.ceil(p*sorted.size())-1));
+    }
     public static void main(String[] args) throws Exception {
         if (args.length == 1 && args[0].equals("verify")) { verify(); return; }
-        if (args.length < 2 || !args[0].equals("replay")) throw new IllegalArgumentException("Usage: replay FILE [workers] | verify");
+        if (args.length < 2 || args.length > 4 || !args[0].equals("replay")) throw new IllegalArgumentException("Usage: replay FILE [workers] [row|bulk] | verify");
         int workers=args.length>2 ? Integer.parseInt(args[2]) : 4;
         if (workers<1 || workers>32) throw new IllegalArgumentException("Workers must be 1–32");
+        String mode=args.length>3?args[3]:"row";
+        if(!mode.equals("row") && !mode.equals("bulk")) throw new IllegalArgumentException("Expected row or bulk");
+        boolean bulk=mode.equals("bulk");
+        List<Long> latencies=new ArrayList<>();
         long started=System.nanoTime(), seen=0, committed=0;
         try (var executor=Executors.newFixedThreadPool(workers); var reader=Files.newBufferedReader(Path.of(args[1]))) {
-            var pending=new ArrayDeque<Future<Long>>();
+            var pending=new ArrayDeque<Future<BatchResult>>();
             while (true) {
                 var batch=new ArrayList<Event>(128);
                 for (int i=0;i<128;i++) {
@@ -22,13 +30,24 @@ public final class Main {
                 }
                 if (batch.isEmpty()) break;
                 seen+=batch.size();
-                pending.add(executor.submit(() -> Ledger.applyWithRetry(batch)));
-                if (pending.size()>=workers*2) committed+=pending.remove().get();
+                long submitted=System.nanoTime();
+                pending.add(executor.submit(() -> {
+                    long added=Ledger.applyWithRetry(batch,bulk);
+                    return new BatchResult(added,System.nanoTime()-submitted);
+                }));
+                if (pending.size()>=workers*2) {
+                    BatchResult result=pending.remove().get();
+                    committed+=result.added();latencies.add(result.elapsedNanos());
+                }
             }
-            while (!pending.isEmpty()) committed+=pending.remove().get();
+            while (!pending.isEmpty()) {
+                BatchResult result=pending.remove().get();
+                committed+=result.added();latencies.add(result.elapsedNanos());
+            }
         }
         double seconds=(System.nanoTime()-started)/1e9;
-        System.out.printf(Locale.ROOT,"{\"input_lines\":%d,\"acknowledged_new_lines\":%d,\"seconds\":%.3f,\"lines_per_second\":%.3f}%n",seen,committed,seconds,seen/seconds);
+        Collections.sort(latencies);
+        System.out.printf(Locale.ROOT,"{\"input_lines\":%d,\"acknowledged_new_lines\":%d,\"seconds\":%.3f,\"lines_per_second\":%.3f,\"mode\":\"%s\",\"workers\":%d,\"batches\":%d,\"batch_p50_ms\":%.3f,\"batch_p95_ms\":%.3f,\"batch_p99_ms\":%.3f}%n",seen,committed,seconds,seen/seconds,mode,workers,latencies.size(),percentile(latencies,.5)/1e6,percentile(latencies,.95)/1e6,percentile(latencies,.99)/1e6);
     }
     static void verify() throws SQLException {
         String query="""
