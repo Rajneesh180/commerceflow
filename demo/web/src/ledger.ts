@@ -2,7 +2,7 @@ export type Row = [string,string,string,string,number,string,string,boolean];
 export interface Sample {meta:{scale:number; records:number; net_line_value_gbp:string};rows:Row[]}
 export type Mode = 'row'|'bulk';
 export type Fault = 'none'|'rollback'|'ack'|'duplicate';
-export interface Job {session:string;rows:Row[];mode:Mode;fault:Fault}
+export interface Job {session:string;rows:Row[];mode:Mode;fault:Fault;hosted:boolean;offsets:number[]}
 export interface Receipt {row:Row; attempts:number}
 
 export function openLedger(session:string):Promise<IDBDatabase> {

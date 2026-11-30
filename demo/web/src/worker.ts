@@ -1,3 +1,4 @@
+import {request} from './api';
 import {openLedger,type Job,type Row,type Receipt} from './ledger';
 
 function commit(db:IDBDatabase, rows:Row[], rollback:boolean):Promise<number> {
@@ -23,6 +24,17 @@ function commit(db:IDBDatabase, rows:Row[], rollback:boolean):Promise<number> {
 self.onmessage=async ({data:job}:MessageEvent<Job>)=>{
   const start=performance.now();
   try {
+    if(job.hosted){
+      let retries=0;
+      for(let i=0;i<job.offsets.length;){
+        const start=i++;
+        while(i<job.offsets.length && job.offsets[i]===job.offsets[i-1]+1)i++;
+        const params=new URLSearchParams({offset:String(job.offsets[start]),count:String(i-start),mode:job.mode,fault:start===0?job.fault:'none'});
+        const result=await request('batch','POST',job.session,'&'+params);
+        retries+=result.retries;
+      }
+      postMessage({ms:performance.now()-start,retries});return;
+    }
     const db=await openLedger(job.session);
     let retries=0;
     try {

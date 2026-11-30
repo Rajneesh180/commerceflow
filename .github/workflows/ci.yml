@@ -102,6 +102,12 @@ jobs:
           grep -Fx 'commerceflow_ledger_lines 10000' data/prometheus.txt
           grep -Fx 'commerceflow_outbox_pending 0' data/prometheus.txt
           grep -Fx 'commerceflow_consumer_receipts 10000' data/prometheus.txt
+      - name: Verify hosted Java replay API and real Kafka projection
+        run: |
+          docker compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic commerceflow-replay --partitions 2 --replication-factor 1
+          PORT=8081 java -cp 'target/classes:target/dependency/*' commerceflow.HostedReplay > data/hosted.log 2>&1 &
+          curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://localhost:8081/health
+          python scripts/test_hosted.py http://localhost:8081
       - name: Collect container diagnostics on failure
         if: failure()
         run: docker compose --profile broker logs --no-color

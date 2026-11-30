@@ -104,3 +104,7 @@ The replay engine creates OpenTelemetry spans for each batch, with mode, batch s
 The browser runtime uses dedicated Web Workers and IndexedDB. Original mode commits individual rows, optimized mode commits a batch in one transaction. All rates and batch timings in this workspace measure local browser work. Arming a failure rolls back a transaction, repeats a delivery, or drops an acknowledgement and retries the committed write. Event identity and payload checks prevent duplicate financial effects. Financial reconciliation uses scaled integers. Reloading restores committed rows, while timing samples and retry counts cover the current page lifetime. A new tab receives an isolated workspace. The public browser ledger does not publish to Kafka. The archived evidence viewer contains the independently measured Java/PostgreSQL/Kafka experiments.
 
 For local frontend development, run `npm ci --prefix demo/web && npm run build --prefix demo/web`, then `python -m http.server 8000 --directory demo`.
+
+## Java control-center service
+
+The [hosted replay service](service/README.md) exposes the original Java row and bulk engines through a bounded, session-scoped API and delivers the outbox to Apache Kafka. The Vercel frontend detects this service through its same-origin gateway when an operator configures the Java host. Inspect the runtime label when interpreting measurements.

@@ -15,13 +15,13 @@ import org.apache.kafka.common.serialization.StringSerializer;
 public final class Broker {
     private static final String TOPIC = "retail-lines-v1";
     private static final String GROUP = "commerceflow-projection-v1";
-    private static final String FETCH = """
+    static final String FETCH = """
         SELECT o.event_id, to_jsonb(e)::text
         FROM outbox o JOIN retail_event e USING(event_id)
         WHERE o.delivered_at IS NULL ORDER BY o.event_id LIMIT 100
         FOR UPDATE OF o SKIP LOCKED
         """;
-    private static final String PROJECT = """
+    static final String PROJECT = """
         WITH received AS (
           INSERT INTO consumer_receipt(event_id,payload) VALUES (?,?::jsonb)
           ON CONFLICT(event_id) DO NOTHING RETURNING payload
@@ -38,6 +38,11 @@ public final class Broker {
 
     static Properties common() {
         Properties p = new Properties();
+        String settings=System.getenv("KAFKA_CLIENT_PROPERTIES");
+        if(settings!=null) {
+            try {p.load(new java.io.StringReader(settings));}
+            catch(java.io.IOException e){throw new IllegalArgumentException("Invalid Kafka settings",e);}
+        }
         p.put("bootstrap.servers", Ledger.env("KAFKA_BOOTSTRAP","localhost:9092"));
         p.put("request.timeout.ms","15000");
         p.put("default.api.timeout.ms","30000");

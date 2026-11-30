@@ -1,3 +1,4 @@
+import {request} from './api';
 import {readLedger, type Fault,type Mode,type Row,type Sample,type Job} from './ledger';
 export async function loadSample():Promise<Sample>{
   const response=await fetch('/replay-data.json');
@@ -21,8 +22,17 @@ export class Replay {
   status='Ready'; receipts= new Map<string,number>(); retries=0; latency:number[]=[];
   history:number[]=[]; rate=0;fault:Fault='none';error='';
   private active=false;
-  constructor(readonly session:string,readonly sample:Sample,readonly update:()=>void){}
+  pending=0; projected=0; net='0'; mismatches=0;
+  private offsets:Map<string,number>;
+  constructor(public session:string,readonly sample:Sample,readonly update:()=>void,readonly hosted:boolean,readonly broker:boolean){
+    this.offsets=new Map(sample.rows.map((row,i)=>[row[0],i]));
+  }
   async restore(){
+    if(this.hosted){
+      const s=await request('session','GET',this.session);
+      this.receipts=new Map(s.entries);this.retries=s.retries;this.net=s.net;
+      this.pending=s.pending;this.projected=s.receipts;this.mismatches=s.mismatches??0;return;
+    }
     const canonical=new Map(this.sample.rows.map(row=>[row[0],JSON.stringify(row)]));
     const entries=await readLedger(this.session);
     for(const receipt of entries){
@@ -52,7 +62,7 @@ export class Replay {
         const due=start+offset*1000/speed;
         await new Promise(r=>setTimeout(r,Math.max(0,due-performance.now())));
         if(this.status!=='Running')return;
-        const job:Job={session:this.session,mode,rows,fault:this.fault};this.fault='none';
+        const job:Job={session:this.session,mode,rows,hosted:this.hosted,offsets:rows.map(row=>this.offsets.get(row[0])!),fault:this.fault};this.fault='none';
         const result=await new Promise<{ms:number;retries:number}>((resolve,reject)=>{
           worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data);
           worker.onerror=()=>reject(Error('Worker failed'));
@@ -77,7 +87,11 @@ export class Replay {
     if(this.active)return;
     this.status='Resetting';this.update();
     try{
-      await new Promise<void>((resolve,reject)=>{const r=indexedDB.deleteDatabase('commerceflow-v1-'+this.session);r.onsuccess=()=>resolve();r.onerror=()=>reject(r.error);});
+      if(this.hosted){
+        await request('reset','POST',this.session);
+        this.session=crypto.randomUUID();sessionStorage.setItem('cf-remote',this.session);
+        this.pending=0;this.projected=0;this.net='0';this.mismatches=0;
+      } else await new Promise<void>((resolve,reject)=>{const r=indexedDB.deleteDatabase('commerceflow-v1-'+this.session);r.onsuccess=()=>resolve();r.onerror=()=>reject(r.error);});
       this.receipts.clear();this.history=[];this.latency=[];this.retries=0;this.fault='none';this.status='Ready';this.error='';
     }catch(e){this.status='Failed';this.error=String(e);}
     this.update();
