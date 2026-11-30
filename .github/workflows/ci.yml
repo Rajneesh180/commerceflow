@@ -1,0 +1,42 @@
+name: CommerceFlow verification
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DB_PASSWORD: ci-only-database-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install openpyxl==3.1.5
+      - run: mvn -q package dependency:copy-dependencies
+      - run: java -cp target/classes:target/test-classes commerceflow.EventTest
+      - run: docker compose up -d --wait
+      - run: python scripts/import_retail.py --download --limit 10000
+      - name: Replay and verify real records
+        run: |
+          set -euo pipefail
+          java -cp 'target/classes:target/dependency/*' commerceflow.Main replay data/events.tsv 4 | tee data/replay-first.json
+          java -cp 'target/classes:target/dependency/*' commerceflow.Main replay data/events.tsv 4 | tee data/replay-repeat.json
+          java -cp 'target/classes:target/dependency/*' commerceflow.Main verify | tee data/verification.json
+          python scripts/reconcile.py data/events.manifest.json data/verification.json
+          python -c 'import json; a=json.load(open("data/replay-repeat.json")); assert a["acknowledged_new_lines"]==0'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-evidence
+          path: data/*.json
+      - if: always()
+        run: docker compose down -v
