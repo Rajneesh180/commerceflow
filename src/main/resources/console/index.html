@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CommerceFlow | Operations</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body><main><header><div><p class="eyebrow">COMMERCEFLOW / OPERATIONS</p><h1>Transaction reconciliation</h1><p>Historical retail replay · current local database observations</p></div><button id="refresh">Refresh snapshot</button></header>
+<p id="status" role="status" aria-live="polite">Loading database snapshot…</p>
+<section class="cards" id="cards" aria-label="Ledger metrics"></section>
+<section class="panel"><h2>Pipeline reconciliation</h2><div id="pipeline"></div><p>Projection gaps are expected before the consumer drains. This is database state, not Kafka partition lag.</p></section>
+<section class="panel"><div class="section-head"><div><h2>Daily transaction activity</h2><p>Latest 60 recorded transaction dates, not today's orders.</p></div><label>Filter date <input id="filter" type="date"></label></div><div id="chart"></div><div class="table-scroll"><table><thead><tr><th>Date</th><th>Lines</th><th>Net units</th><th>Net line value (GBP)</th><th>Cancellations</th></tr></thead><tbody id="daily"></tbody></table></div></section>
+<footer>Source: <a href="https://archive.ics.uci.edu/dataset/502/online+retail+ii">UCI Online Retail II</a> · <a href="https://github.com/Rajneesh180/commerceflow/actions">Verification evidence</a>. Net line value is not settled revenue.</footer></main></body></html>
