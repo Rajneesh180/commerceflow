@@ -53,6 +53,9 @@ jobs:
           java -cp "$cp" commerceflow.Broker consume | tee data/consumer.json
           java -cp "$cp" commerceflow.Broker verify | tee data/broker-verify.json
           python -c 'import json; assert json.load(open("data/consumer.json"))["duplicate_deliveries"]>0'
+      - name: Collect container diagnostics on failure
+        if: failure()
+        run: docker compose --profile broker logs --no-color
       - uses: actions/upload-artifact@v4
         if: always()
         with:
