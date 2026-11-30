@@ -7,6 +7,7 @@ import java.util.concurrent.Future;
 import org.apache.kafka.clients.admin.*;
 import org.apache.kafka.clients.consumer.*;
 import org.apache.kafka.clients.producer.*;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.TopicExistsException;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
@@ -102,17 +103,31 @@ public final class Broker {
         p.put("enable.auto.commit","false");
         p.put("auto.offset.reset","earliest");
         p.put("max.poll.records","100");
+        p.put("session.timeout.ms","15000");
+        p.put("heartbeat.interval.ms","3000");
         long inserted=0,duplicates=0;
         try(KafkaConsumer<String,String> consumer=new KafkaConsumer<>(p);Connection c=Ledger.connect()) {
             c.setAutoCommit(false);
+            // A finite replay has a fixed high-water mark. The publisher must finish first.
+            Set<TopicPartition> partitions = new HashSet<>();
+            consumer.partitionsFor(TOPIC,Duration.ofSeconds(30)).forEach(info ->
+                partitions.add(new TopicPartition(info.topic(),info.partition())));
+            if(partitions.isEmpty()) throw new IllegalStateException("Replay topic has no partitions");
+            Map<TopicPartition,Long> target = consumer.endOffsets(partitions,Duration.ofSeconds(30));
+            Map<TopicPartition,Long> beginning = consumer.beginningOffsets(partitions,Duration.ofSeconds(30));
+            if(beginning.values().stream().anyMatch(offset -> offset != 0L))
+                throw new IllegalStateException("Replay topic history is incomplete");
             consumer.subscribe(List.of(TOPIC));
-            int idle=0;
+            long timeoutSeconds = Long.parseLong(Ledger.env("CONSUMER_DRAIN_TIMEOUT_SECONDS","600"));
+            if(timeoutSeconds < 1 || timeoutSeconds > 3600) throw new IllegalArgumentException("Drain timeout must be 1–3600 seconds");
+            long deadline = System.nanoTime() + Duration.ofSeconds(timeoutSeconds).toNanos();
+            boolean drained = false;
+            int polls = 0;
             try(PreparedStatement apply=c.prepareStatement(PROJECT);
                 PreparedStatement matches=c.prepareStatement("SELECT payload=?::jsonb FROM consumer_receipt WHERE event_id=?")) {
-                while(idle<10) {
+                while(System.nanoTime()<deadline) {
                     ConsumerRecords<String,String> records=consumer.poll(Duration.ofSeconds(1));
-                    if(records.isEmpty()) {idle++;continue;}
-                    idle=0;
+                    Map<TopicPartition,OffsetAndMetadata> offsets = new HashMap<>();
                     for(ConsumerRecord<String,String> record:records) {
                         apply.setString(1,record.key());apply.setString(2,record.value());
                         if(apply.executeUpdate()==1) inserted++;
@@ -123,18 +138,39 @@ public final class Broker {
                             }
                             duplicates++;
                         }
+                        offsets.put(new TopicPartition(record.topic(),record.partition()),
+                            new OffsetAndMetadata(record.offset()+1));
                     }
-                    c.commit();
-                    if(crash) {
-                        System.out.println("Injected consumer exit after projection commit, before offset commit");
-                        System.out.flush();
-                        Runtime.getRuntime().halt(76);
+                    if(!offsets.isEmpty()) {
+                        c.commit();
+                        if(crash) {
+                            System.out.println("Injected consumer exit after projection commit, before offset commit");
+                            System.out.flush();
+                            Runtime.getRuntime().halt(76);
+                        }
+                        // Commit only offsets whose database effects have been committed.
+                        consumer.commitSync(offsets,Duration.ofSeconds(30));
                     }
-                    consumer.commitSync();
+                    // Empty polls during group reassignment are not evidence of completion.
+                    // For a finite drain, all partitions must be assigned to this consumer.
+                    if(consumer.assignment().containsAll(partitions) &&
+                        (records.isEmpty() || ++polls % 20 == 0)) {
+                        Map<TopicPartition,OffsetAndMetadata> committed =
+                            consumer.committed(partitions,Duration.ofSeconds(30));
+                        if(reachedTarget(target,committed)) {drained=true;break;}
+                    }
                 }
+                if(!drained) throw new IllegalStateException("Consumer drain timed out before committed offsets reached all targets");
             }
         }
         System.out.printf("{\"new_receipts\":%d,\"duplicate_deliveries\":%d}%n",inserted,duplicates);
+    }
+    static boolean reachedTarget(Map<TopicPartition,Long> targets, Map<TopicPartition,OffsetAndMetadata> committed) {
+        if(targets.isEmpty()) return false;
+        return targets.entrySet().stream().allMatch(entry -> {
+            OffsetAndMetadata offset=committed.get(entry.getKey());
+            return (offset==null ? 0L : offset.offset()) >= entry.getValue();
+        });
     }
     static void verify() throws SQLException {
         String sql="""
