@@ -32,7 +32,7 @@ Omit the limit for full replay. Use a fresh disposable database for each benchma
 
 ## Verification and next milestones
 
-[CI](https://github.com/Rajneesh180/commerceflow/actions) is configured to fetch and replay 10,000 actual records twice and publish measured evidence. The [10,000-record run](https://github.com/Rajneesh180/commerceflow/actions/runs/46395564137) passed: 1,962.396 lines/s, 0 new entries on repeat, 0 mismatched days, GBP 193,145.08 net line value. The full benchmark is a separate workflow. Kafka crash tests are implemented but their latest CI results are pending. Next: measured recovery and performance, and a read-only operations console. Inventory reservation requires actual stock data and is not implemented. No live deployment yet.
+[CI](https://github.com/Rajneesh180/commerceflow/actions) is configured to fetch and replay 10,000 actual records twice and publish measured evidence. The [10,000-record run](https://github.com/Rajneesh180/commerceflow/actions/runs/46395564137) passed: 1,962.396 lines/s, 0 new entries on repeat, 0 mismatched days, GBP 193,145.08 net line value. The full benchmark is a separate workflow. The [full baseline benchmark](https://github.com/Rajneesh180/commerceflow/actions/runs/46395680518) passed all four trials: 1,067,371 accepted source rows, zero rejected, zero mismatched days, GBP 19,287,250.568 net line value, zero new entries on full repeat. The [optimization and broker recovery run](https://github.com/Rajneesh180/commerceflow/actions/runs/46398933515) passed on 10,000 rows; 173 duplicate deliveries after crash recovery, 10,000 receipts, zero pending outbox rows and zero mismatched payloads or days. Inventory reservation requires actual stock data and is not implemented. No live deployment yet.
 
 ## Kafka recovery experiment
 
@@ -52,3 +52,25 @@ CI injects actual process exits after broker acknowledgement but before outbox a
 The default `row` mode preserves the original baseline. Add `bulk` after the worker count to use set-based SQL: insert the whole batch, aggregate only new rows by day, and write outbox entries in one statement. A second statement validates all event identities and payload hashes before committing. A conflicting ID rolls back the complete transaction. This reduces round trips and repeated daily-row updates without weakening deduplication.
 
 CI compares both modes on the same 10,000 source lines and resets tables between initial runs. The timings include queueing, connection setup, retries and database commits for each batch (up to 128 lines). Reported p50/p95/p99 are batch completion times using nearest-rank percentiles, not HTTP request latency. Initial CI timings are exploratory single trials; the optimization requires successful reconciliation and repeated full-workload trials before claiming a speedup.
+
+## Measured results
+
+| Experiment | Observed |
+|---|---:|
+| Full row replay, one worker, two trials | 3,324.312 / 3,914.273 lines/s |
+| Full row replay, four workers, two trials | 3,657.865 / 4,031.873 lines/s |
+| Full duplicate replay, four workers | 8,245.077 lines/s; zero new rows |
+| 10k row versus bulk (four workers) | 1,950.607 → 4,310.290 lines/s |
+| 10k p99 batch completion, row versus bulk | 1,143.722 → 576.144 ms |
+
+The 2.21x improvement is a single paired 10k trial, not a demonstrated full-data speedup. The full optimization workflow repeats both modes twice with four workers against empty tables on the same runner.
+
+## Local operations console
+
+After importing and replaying data, run:
+
+```sh
+java -cp 'target/classes:target/dependency/*' commerceflow.Console
+```
+
+Open http://127.0.0.1:8080. The snapshot is queried from PostgreSQL, including independent ledger/day reconciliation, outbox progress, downstream receipt counts, and the latest 60 source transaction dates. The console binds to localhost and exposes no mutation or crash controls. The frontend uses native JavaScript, not React. API smoke testing is configured in CI; browser rendering has not yet been independently verified. The snapshot scans the ledger and is intended for on-demand diagnostics rather than high-frequency monitoring.
