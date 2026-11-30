@@ -32,8 +32,8 @@ public final class Main {
     }
     static void verify() throws SQLException {
         String query="""
-            WITH raw AS (SELECT occurred_at::date day,count(*) line_count,sum(quantity) net_units,
-              sum(quantity*unit_price) net_value,count(*) FILTER (WHERE is_cancellation) cancellation_lines FROM retail_event GROUP BY 1),
+            WITH raw AS (SELECT occurred_at::date AS ledger_day,count(*) AS line_count,sum(quantity) AS net_units,
+              sum(quantity*unit_price) AS net_value,count(*) FILTER (WHERE is_cancellation) AS cancellation_lines FROM retail_event GROUP BY 1),
             differences AS ((SELECT * FROM raw EXCEPT SELECT * FROM daily_ledger) UNION ALL (SELECT * FROM daily_ledger EXCEPT SELECT * FROM raw))
             SELECT (SELECT count(*) FROM differences), (SELECT count(*) FROM retail_event), (SELECT count(*) FROM outbox),
               COALESCE((SELECT sum(net_units) FROM daily_ledger),0), COALESCE((SELECT sum(net_value) FROM daily_ledger),0),
