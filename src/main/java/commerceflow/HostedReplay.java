@@ -16,6 +16,8 @@ public final class HostedReplay {
     static final String REGISTRY="public.commerceflow_sessions";
     static final boolean KAFKA_ENABLED=Boolean.parseBoolean(Ledger.env("KAFKA_ENABLED","true"));
     static final String TOPIC=Ledger.env("KAFKA_TOPIC","commerceflow-replay");
+    static com.zaxxer.hikari.HikariDataSource pool;
+    static Connection connect() throws SQLException{return pool.getConnection();}
     static List<Event> source;
     static String ddl;
     static final String EMPTY="{\"entries\":[],\"net\":\"0\",\"receipts\":0,\"pending\":0,\"retries\":0}";
@@ -80,7 +82,7 @@ public final class HostedReplay {
     static long apply(Event[] batch,boolean bulk,String fault,String name) throws Exception {
         var span=GlobalOpenTelemetry.getTracer("commerceflow").spanBuilder("hosted.apply_batch")
             .setAttribute("commerceflow.mode",bulk?"bulk":"row").setAttribute("commerceflow.batch.size",(long)batch.length).startSpan();
-        try(var scope=span.makeCurrent();var c=Ledger.connect()){
+        try(var scope=span.makeCurrent();var c=connect()){
             prepare(c,name);
             var rows=Arrays.asList(batch);
             int retries=0;
@@ -113,10 +115,10 @@ public final class HostedReplay {
             if(path.equals("/health")&&method.equals("GET")){reply(e,200,"{\"runtime\":\"java-postgres-kafka\",\"brokerConfigured\":"+KAFKA_ENABLED+"}");return;}
             String name=schema(e.getRequestHeaders().getFirst("Authorization"));
             if(path.equals("/session")&&method.equals("GET")){
-                try(var c=Ledger.connect()){reply(e,200,snapshot(c,name));}return;
+                try(var c=connect()){reply(e,200,snapshot(c,name));}return;
             }
             if(path.equals("/reset")&&method.equals("POST")){
-                try(var c=Ledger.connect();var s=c.createStatement()){
+                try(var c=connect();var s=c.createStatement()){
                     c.setAutoCommit(false);s.execute("SELECT pg_advisory_xact_lock(722104385)");
                     if(exists(c,name))drop(c,name);
                     c.commit();
@@ -134,7 +136,7 @@ public final class HostedReplay {
                 reply(e,200,"{\"ms\":"+((System.nanoTime()-tick)/1e6)+",\"retries\":"+retries+"}");return;
             }
             if(path.equals("/metrics")&&method.equals("GET")){
-                try(var c=Ledger.connect()){
+                try(var c=connect()){
                     if(!exists(c,name)){Console.text(e,200,"text/plain","commerceflow_session_active 0\n");return;}
                     c.setSchema(name);
                     try(var s=c.createStatement();var rs=s.executeQuery("SELECT (SELECT count(*) FROM retail_event),(SELECT count(*) FROM outbox WHERE delivered_at IS NULL),(SELECT count(*) FROM consumer_receipt),(SELECT retries FROM run_info)")){
@@ -148,11 +150,32 @@ public final class HostedReplay {
         finally{e.close();}
     }
     public static void main(String[] args)throws Exception{
+        var config=new com.zaxxer.hikari.HikariConfig();
+        config.setJdbcUrl(Ledger.env("JDBC_URL","jdbc:postgresql://localhost:5432/commerceflow"));
+        config.setUsername(Ledger.env("DB_USER","commerceflow"));config.setPassword(Ledger.env("DB_PASSWORD",""));
+        config.setSchema("public");config.setMinimumIdle(0);config.setMaximumPoolSize(6);config.setIdleTimeout(30000);
+        pool=new com.zaxxer.hikari.HikariDataSource(config);
+        io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk.builder()
+            .addPropertiesSupplier(()->Map.of("otel.service.name","commerceflow-replay","otel.traces.exporter","logging",
+                "otel.metrics.exporter","none","otel.logs.exporter","none"))
+            .setResultAsGlobal().build();
         Path sample=Path.of("service/sample.tsv");
         if(!HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(sample))).equals("82ce7a3bfa7b73d3610a50e5e2492988a24cc8c813f396895c5fcc5aa765d8fa"))throw new IllegalArgumentException("Historical sample checksum mismatch");
         source=Files.readAllLines(sample).stream().map(Event::parse).toList();
         ddl=Files.readString(Path.of("db/schema.sql"));
-        try(var c=Ledger.connect();var s=c.createStatement()){s.execute("CREATE TABLE IF NOT EXISTS "+REGISTRY+"(name text PRIMARY KEY,touched timestamptz NOT NULL DEFAULT now())");}
+        try(var c=connect();var s=c.createStatement()){s.execute("CREATE TABLE IF NOT EXISTS "+REGISTRY+"(name text PRIMARY KEY,touched timestamptz NOT NULL DEFAULT now())");}
+        if(Boolean.parseBoolean(System.getenv("KAFKA_BUNDLED"))){
+            try(var c=connect();var s=c.createStatement()){
+                List<String> retained=new ArrayList<>();
+                try(var rs=s.executeQuery("SELECT name FROM "+REGISTRY)){
+                    while(rs.next())retained.add(rs.getString(1));
+                }
+                for(String name:retained){
+                    if(!name.matches("cf_[0-9a-f]{32}"))throw new SQLException("Invalid namespace");
+                    c.setSchema(name);s.executeUpdate("UPDATE outbox SET delivered_at=NULL WHERE delivered_at IS NOT NULL");
+                }
+            }
+        }
         HostedBroker.start();
         var server=HttpServer.create(new InetSocketAddress(Integer.parseInt(Ledger.env("PORT","8080"))),32);
         server.createContext("/",HostedReplay::handle);

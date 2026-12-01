@@ -21,7 +21,7 @@ final class HostedBroker {
     private static void drain(){
         synchronized(HostedBroker.class){dirty=false;}
         int delay=1;
-        try(var c=Ledger.connect()){
+        try(var c=HostedReplay.connect()){
             List<String> names=new ArrayList<>();
             try(var s=c.createStatement();var r=s.executeQuery("SELECT name FROM "+HostedReplay.REGISTRY)){
                 while(r.next())names.add(r.getString(1));
