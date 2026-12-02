@@ -2,7 +2,7 @@ name: Evidence viewer browser tests
 on:
   push:
     branches: [main]
-    paths: ['demo/**', 'scripts/test_demo.py', '.github/workflows/demo.yml']
+    paths: ['demo/**', 'scripts/test_demo.py', 'scripts/test_control.py', '.github/workflows/demo.yml']
   workflow_dispatch:
 permissions:
   contents: read

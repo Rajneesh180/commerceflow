@@ -21,7 +21,7 @@ export async function sessionId():Promise<string>{
 export class Replay {
   status='Ready'; receipts= new Map<string,number>(); retries=0; latency:number[]=[];
   history:number[]=[]; rate=0;fault:Fault='none';error='';
-  private active=false;
+  private active=false; private transportRetries=0;
   pending=0; projected=0; net='0'; mismatches=0;
   private offsets:Map<string,number>;
   constructor(public session:string,readonly sample:Sample,readonly update:()=>void,readonly hosted:boolean,readonly broker:boolean){
@@ -30,7 +30,7 @@ export class Replay {
   async restore(){
     if(this.hosted){
       const s=await request('session','GET',this.session);
-      this.receipts=new Map(s.entries);this.retries=s.retries;this.net=s.net;
+      this.receipts=new Map(s.entries);this.retries=s.retries+this.transportRetries;this.net=s.net;
       this.pending=s.pending;this.projected=s.receipts;this.mismatches=s.mismatches??0;return;
     }
     const canonical=new Map(this.sample.rows.map(row=>[row[0],JSON.stringify(row)]));
@@ -57,28 +57,28 @@ export class Replay {
       const worker=new Worker('/assets/worker.js',{type:'module'});pool.push(worker);
       while(this.status==='Running' && cursor<queue.length){
         const offset=cursor;
-        const rows:Row[]=queue.slice(cursor,cursor+Math.max(1,Math.min(16,Math.ceil(speed/count/8))));
+        const rows:Row[]=queue.slice(cursor,cursor+Math.max(1,Math.min(this.hosted?32:16,Math.ceil(speed/count/(this.hosted?2:8)))));
         cursor+=rows.length;
         const due=start+offset*1000/speed;
         await new Promise(r=>setTimeout(r,Math.max(0,due-performance.now())));
         if(this.status!=='Running')return;
         const job:Job={session:this.session,mode,rows,hosted:this.hosted,offsets:rows.map(row=>this.offsets.get(row[0])!),fault:this.fault};this.fault='none';
-        const result=await new Promise<{ms:number;retries:number}>((resolve,reject)=>{
+        const result=await new Promise<{ms:number;retries:number;transportRetries?:number}>((resolve,reject)=>{
           worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data);
           worker.onerror=()=>reject(Error('Worker failed'));
           worker.postMessage(job);
         });
-        this.latency.push(result.ms);this.retries+=result.retries;
+        this.latency.push(result.ms);this.transportRetries+=result.transportRetries??0;this.retries+=result.retries+(result.transportRetries??0);
         rows.forEach((row,i)=>this.receipts.set(row[0],1+Number((job.fault==='ack'||job.fault==='duplicate')&&(mode==='bulk'||i===0))));
         finished+=rows.length;this.update();
       }
     };
     try{
       await Promise.all(Array.from({length:count},()=>lane().catch(e=>{this.status='Failed';this.error=String(e);})));
-      if(this.status!=='Failed')this.status=this.receipts.size===this.sample.rows.length?'Complete':'Paused';
+
     }finally{
       clearInterval(clock);pool.forEach(w=>w.terminate());if(finished)tick();this.rate=0;
-      try{await this.restore();}catch(e){this.status='Failed';this.error=String(e);}
+      try{await this.restore();if(this.status!=='Failed')this.status=this.receipts.size===this.sample.rows.length?'Complete':'Paused';}catch(e){this.status='Failed';this.error=String(e);}
       this.active=false;this.update();
     }
   }
@@ -92,7 +92,7 @@ export class Replay {
         this.session=crypto.randomUUID();sessionStorage.setItem('cf-remote',this.session);
         this.pending=0;this.projected=0;this.net='0';this.mismatches=0;
       } else await new Promise<void>((resolve,reject)=>{const r=indexedDB.deleteDatabase('commerceflow-v1-'+this.session);r.onsuccess=()=>resolve();r.onerror=()=>reject(r.error);});
-      this.receipts.clear();this.history=[];this.latency=[];this.retries=0;this.fault='none';this.status='Ready';this.error='';
+      this.receipts.clear();this.history=[];this.latency=[];this.transportRetries=0;this.retries=0;this.fault='none';this.status='Ready';this.error='';
     }catch(e){this.status='Failed';this.error=String(e);}
     this.update();
   }

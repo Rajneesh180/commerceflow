@@ -1,4 +1,4 @@
-import {request} from './api';
+import {request,transient} from './api';
 import {openLedger,type Job,type Row,type Receipt} from './ledger';
 
 function commit(db:IDBDatabase, rows:Row[], rollback:boolean):Promise<number> {
@@ -25,15 +25,24 @@ self.onmessage=async ({data:job}:MessageEvent<Job>)=>{
   const start=performance.now();
   try {
     if(job.hosted){
-      let retries=0;
+      let retries=0,transportRetries=0;
       for(let i=0;i<job.offsets.length;){
         const start=i++;
         while(i<job.offsets.length && job.offsets[i]===job.offsets[i-1]+1)i++;
         const params=new URLSearchParams({offset:String(job.offsets[start]),count:String(i-start),mode:job.mode,fault:start===0?job.fault:'none'});
-        const result=await request('batch','POST',job.session,'&'+params);
-        retries+=result.retries;
+        for(let attempt=0;;attempt++){
+          try{
+            const result=await request('batch','POST',job.session,'&'+params);
+            retries+=result.retries;break;
+          }catch(error){
+            if(attempt>=3 || !transient(error))throw error;
+            transportRetries++;
+            params.set('fault','none');
+            await new Promise(resolve=>setTimeout(resolve,300*2**attempt+Math.random()*200));
+          }
+        }
       }
-      postMessage({ms:performance.now()-start,retries});return;
+      postMessage({ms:performance.now()-start,retries,transportRetries});return;
     }
     const db=await openLedger(job.session);
     let retries=0;
