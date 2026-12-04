@@ -32,5 +32,7 @@ assert state["retries"] == 2 and sum(n-1 for _,n in state["entries"]) == 50
 assert "commerceflow_consumer_receipts 1000" in api("/metrics")
 print("1000 source lines reconciled after both ingestion modes and three isolated faults; 1000 Kafka receipts")
 assert state["mismatches"] == 0
+assert state["projectionMismatches"] == state["payloadMismatches"] == 0
+print("Independent Kafka daily aggregates and all receipt payloads match the source ledger")
 api("/reset", "POST")
 assert api("/session")["entries"] == []
