@@ -72,6 +72,12 @@ public final class HostedReplay {
                     count(*) FILTER (WHERE is_cancellation) FROM retail_event GROUP BY 1
                 ) differences) + (SELECT count(DISTINCT occurred_at::date) FROM retail_event WHERE
                     occurred_at::date NOT IN (SELECT day FROM daily_ledger)),
+            'projectionMismatches',(SELECT count(*) FROM (
+                (SELECT * FROM daily_ledger EXCEPT SELECT * FROM consumer_daily)
+                UNION ALL (SELECT * FROM consumer_daily EXCEPT SELECT * FROM daily_ledger)
+                ) projection_differences),
+            'payloadMismatches',(SELECT count(*) FROM retail_event e FULL JOIN consumer_receipt r USING(event_id)
+                WHERE e.event_id IS NULL OR r.event_id IS NULL OR to_jsonb(e) IS DISTINCT FROM r.payload),
             'entries',COALESCE((SELECT json_agg(json_build_array(e.event_id,coalesce(a.attempts,1))) FROM retail_event e LEFT JOIN delivery_attempt a USING(event_id)),'[]'),
             'net',coalesce((SELECT sum(net_value) FROM daily_ledger),0)::text,
             'pending',(SELECT count(*) FROM outbox WHERE delivered_at IS NULL),
