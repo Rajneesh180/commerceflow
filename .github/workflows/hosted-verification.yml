@@ -1,0 +1,24 @@
+name: Hosted replay verification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hosted-verification.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: commerceflow-hosted-verification
+  cancel-in-progress: false
+jobs:
+  hosted:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check production runtime
+        run: |
+          curl -fsS --retry 5 --retry-delay 5 --max-time 35 'https://commerceflow-nine.vercel.app/api/replay?action=health' | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["runtime"]=="java-postgres-kafka" and s["brokerConfigured"] is True; print("Production Java/PostgreSQL/Kafka gateway healthy")'
+      - name: Verify real hosted replay and Kafka delivery
+        run: python3 scripts/test_hosted.py https://commerceflow-0edo.onrender.com
